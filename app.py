@@ -25,17 +25,14 @@ from transformers import pipeline
 # ---------------------------------------------------------------------------
 LOCAL_MODEL_DIR = Path(__file__).with_name("cve_mitre_finetuned")
 FINETUNED_MODEL = "froglab-test/distilbert-base-uncased-proj-v2"
-# Pretrained DistilBERT MNLI checkpoint for zero-shot ranking of action labels.
-# Base distilbert-base-uncased is masked LM only and cannot rank action candidates.
 PRETRAINED_MODEL = "typeform/distilbert-base-uncased-mnli"
 
 MAX_LENGTH = 1024
-# NVD public limit: 5 requests / 30 s. With an API key: 50 requests / 30 s.
 MAX_CVES_NO_KEY = 5
 MAX_CVES_WITH_KEY = 50
 NVD_SLEEP_NO_KEY = 6.0
 NVD_SLEEP_WITH_KEY = 0.6
-NVD_WINDOW_DAYS = 120  # Maximum publication date span per NVD API v2.0 query
+NVD_WINDOW_DAYS = 120 
 
 LABEL2ID = {"LowImpact": 0, "HighImpact": 1}
 ID2LABEL = {0: "LowImpact", 1: "HighImpact"}
@@ -834,7 +831,7 @@ def render_results(findings: list[dict], ctx: dict, export_key: str):
             "Top P2 Immediate Action": top_action,
         })
     df = pd.DataFrame(table_rows)
-    st.dataframe(df, use_container_width=True, hide_index=True)
+    st.dataframe(df, width="stretch", hide_index=True)
 
     safe_vendor = re.sub(r"[^a-zA-Z0-9_-]+", "_", vendor_lbl).strip("_") or "vendor"
     st.download_button(
@@ -1207,16 +1204,16 @@ def tab_dev_check():
             index=["Actual Potential Risk", "Actual Lower Risk"],
             columns=["Predicted Potential Risk", "Predicted Lower Risk"],
         ),
-        use_container_width=True,
+        width="stretch",
     )
     with st.expander(f"Matched CVEs — prediction equals actual ({len(res['matches'])})"):
         if res["matches"]:
-            st.dataframe(pd.DataFrame(res["matches"]), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(res["matches"]), width="stretch", hide_index=True)
         else:
             st.write("None.")
     with st.expander(f"Misclassified CVEs ({len(res['errors'])})"):
         if res["errors"]:
-            st.dataframe(pd.DataFrame(res["errors"]), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(res["errors"]), width="stretch", hide_index=True)
         else:
             st.write("None.")
 
