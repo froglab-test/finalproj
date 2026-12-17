@@ -46,7 +46,7 @@ FINETUNED_MODEL = "froglab-test/distilbert-base-uncased-proj-v2"
 # Base distilbert-base-uncased is masked LM only and cannot rank action candidates.
 PRETRAINED_MODEL = "typeform/distilbert-base-uncased-mnli"
 
-MAX_LENGTH = 256
+MAX_LENGTH = 1024
 # NVD public limit: 5 requests / 30 s. With an API key: 50 requests / 30 s.
 MAX_CVES_NO_KEY = 5
 MAX_CVES_WITH_KEY = 50
@@ -1182,21 +1182,21 @@ def run_dev_validation(n_rows: int, token: str | None, progress=None) -> dict:
     fp = sum(1 for r, p in zip(rows, preds) if r["label"] == 0 and p == 1)
     fn = sum(1 for r, p in zip(rows, preds) if r["label"] == 1 and p == 0)
     total = len(rows)
-    wrong = [
-        {
+    def result_row(r, p, s):
+        return {
             "CVE ID": r["cve_id"],
             "Actual": impact_name(ID2LABEL[r["label"]]),
             "Predicted": impact_name(ID2LABEL[p]),
             "Confidence": pct(s),
             "Description": r["text"][:200],
         }
-        for r, p, s in zip(rows, preds, scores)
-        if r["label"] != p
-    ]
+
+    wrong = [result_row(r, p, s) for r, p, s in zip(rows, preds, scores) if r["label"] != p]
+    matched = [result_row(r, p, s) for r, p, s in zip(rows, preds, scores) if r["label"] == p]
     return {
         "model": source_tag, "samples": total, "accuracy": (tp + tn) / total,
         "tp": tp, "tn": tn, "fp": fp, "fn": fn,
-        "runtime": runtime, "per_sample": runtime / total, "errors": wrong,
+        "runtime": runtime, "per_sample": runtime / total, "errors": wrong, "matches": matched,
     }
 
 
@@ -1208,8 +1208,8 @@ def tab_dev_check():
         "and scores it with Pipeline 1. First run downloads the dataset."
     )
     n_rows = st.number_input(
-        "Samples (balanced 50/50)", min_value=100, max_value=DEV_MAX_ROWS,
-        value=DEV_DEFAULT_ROWS, step=100, key="dev_rows",
+        "Samples (balanced 50/50)", min_value=10, max_value=DEV_MAX_ROWS,
+        value=DEV_DEFAULT_ROWS, step=10, key="dev_rows",
         help="The balanced set is limited by the smaller class, so the actual count may be lower.",
     )
     if st.button("Run validation", type="primary", key="go_dev"):
@@ -1240,6 +1240,11 @@ def tab_dev_check():
         ),
         use_container_width=True,
     )
+    with st.expander(f"Matched CVEs — prediction equals actual ({len(res['matches'])})"):
+        if res["matches"]:
+            st.dataframe(pd.DataFrame(res["matches"]), use_container_width=True, hide_index=True)
+        else:
+            st.write("None.")
     with st.expander(f"Misclassified CVEs ({len(res['errors'])})"):
         if res["errors"]:
             st.dataframe(pd.DataFrame(res["errors"]), use_container_width=True, hide_index=True)
