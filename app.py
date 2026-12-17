@@ -1,22 +1,5 @@
 """
 ISOM5160 Group Project — Third-Party Vendor CVE Risk Assessment
-Streamlit app following lecture style (url_risk_flags_streamlit_app.py).
-
-Synchronized with finetune.py (binary HighImpact / LowImpact, 6 techniques:
-T1005, T1059, T1078, T1133, T1190, T1499).
-
-Input:
-- Vendor assessment context (vendor name, criticality tier, ownership track)
-- Shodan domain or IP (API key required) to collect exposed services and CVE IDs
-- Pasted or uploaded Nmap results (normal text -oN or XML -oX)
-- One or many CVE IDs, or a pasted vendor security advisory / CVE description
-
-Pipeline 1 — fine-tuned DistilBERT (FINETUNED_MODEL v2 -> HF_P1_REPO_ID -> local cve_mitre_finetuned/)
-  Binary classification: HighImpact / LowImpact against the 6 perimeter MITRE ATT&CK classes.
-Pipeline 2 — pretrained typeform/distilbert-base-uncased-mnli (zero-shot NLI)
-  Ranks Third-Party Assessment immediate actions tailored to asset ownership:
-  buyer-side containment & vendor verification (vendor-hosted) OR patch-gap controls (internal component).
-
 Company: EPS Financial Group Limited 
 """
 
@@ -132,6 +115,8 @@ CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 PORT_RE = re.compile(r"^(\d+)/(tcp|udp)\s+open\s+(\S+)\s*(.*)$", re.I)
 NVD_CACHE_FILE = Path(__file__).with_name("nvd_cve_cache.json")
 
+# Session-only overrides typed by the user. The inputs are never pre-filled, so stored keys are
+# never sent to the browser; a value exists here only if the user chose to type one.
 CFG_KEYS = {
     "NVD_API_KEY": "cfg_nvd",
     "SHODAN_API_KEY": "cfg_shodan",
@@ -199,17 +184,17 @@ def optional_secret(name: str) -> str | None:
 
 
 def get_cfg(name: str) -> str | None:
-    value = (st.session_state.get(CFG_KEYS[name]) or "").strip()
-    return value or optional_secret(name)
+    """A key the user typed this session wins; otherwise the server-side value is used.
+    Server-side values are never placed in widgets or session state."""
+    typed = (st.session_state.get(CFG_KEYS[name]) or "").strip()
+    return typed or optional_secret(name)
 
 
 def cfg_source(name: str) -> str:
-    """Where the active value comes from, for the status display."""
-    typed = (st.session_state.get(CFG_KEYS[name]) or "").strip()
-    stored, source = secret_lookup(name)
-    if typed and typed != stored:
-        return "entered in this session"
-    return source
+    """Where the active value comes from (the value itself is never shown)."""
+    if (st.session_state.get(CFG_KEYS[name]) or "").strip():
+        return "entered in this session (overrides server value)"
+    return secret_lookup(name)[1]
 
 
 def get_hf_token_cfg() -> str | None:
@@ -967,14 +952,14 @@ def tab_domain_ip(ctx: dict):
         st.markdown(
             "**Instructions:** enter a vendor domain or IPv4/IPv6 address. The app resolves it via Shodan, "
             "collects exposed services and reported CVEs, groups them by year, and runs dual-pipeline third-party triage. "
-            "Set a Shodan API key in **Configurations**. Only assess hosts you own or have written authorization to evaluate."
+            "Set `SHODAN_API_KEY` in the server's secrets (see **Configurations**). Only assess hosts you own or have written authorization to evaluate."
         )
         st.code("www.badssl.com\n8.8.8.8", language="text")
         query = st.text_input("Vendor domain or IP", placeholder="www.badssl.com")
         if st.button("Retrieve and assess vendor", type="primary", disabled=not query.strip(), key="go_shodan"):
             key = get_cfg("SHODAN_API_KEY")
             if not key:
-                st.error("Set a Shodan API key in the Configurations tab first.")
+                st.error("No Shodan API key is configured. Set `SHODAN_API_KEY` in the server's secrets, or enter one under Configurations → Change an API key.")
             else:
                 try:
                     with st.spinner(f"Querying Shodan for {query.strip()}..."):
@@ -1060,32 +1045,16 @@ def tab_cve_check(ctx: dict):
 def tab_config():
     st.subheader("Configurations & Model Status")
     st.caption(
-        "Keys are loaded automatically from (in order): environment variables, Streamlit secrets "
-        "(`.streamlit/secrets.toml` or Cloud Secrets), a local `.env` file, or `.streamlit/secrets.toml` next to this script. "
-        "Anything typed here applies to this browser session only and is never written to disk."
+        "Stored API keys are never sent to the browser or displayed. They load on the server from environment "
+        "variables, Streamlit secrets, or a local `.env` file (`NVD_API_KEY`, `SHODAN_API_KEY`, `HF_TOKEN`). "
+        "Only their status is shown below. Open the section underneath only if you want to replace a key for this session."
     )
-    for name, state_key in CFG_KEYS.items():
-        if state_key not in st.session_state:
-            st.session_state[state_key] = optional_secret(name) or ""
-
-    st.text_input(
-        "NVD API key (optional)",
-        type="password",
-        key=CFG_KEYS["NVD_API_KEY"],
-        help="Without key: 5 req/30s (6s wait). With key: 50 req/30s (0.6s wait). https://nvd.nist.gov/developers/request-an-api-key",
-    )
-    st.text_input(
-        "Shodan API key (required for Domain/IP lookups)",
-        type="password",
-        key=CFG_KEYS["SHODAN_API_KEY"],
-        help="https://account.shodan.io",
-    )
-    st.text_input(
-        "Hugging Face token (optional, private models only)",
-        type="password",
-        key=CFG_KEYS["HF_TOKEN"],
-        help="https://huggingface.co/settings/tokens",
-    )
+    with st.expander("Change an API key (this session only)"):
+        st.caption("Leave blank to keep using the stored key. Typed values are not saved to disk.")
+        st.text_input("New NVD API key", type="password", key=CFG_KEYS["NVD_API_KEY"], value="",
+                      help="With a key NVD allows 50 requests / 30 s (0.6 s wait) instead of 5 (6 s wait).")
+        st.text_input("New Shodan API key", type="password", key=CFG_KEYS["SHODAN_API_KEY"], value="")
+        st.text_input("New Hugging Face token", type="password", key=CFG_KEYS["HF_TOKEN"], value="")
 
     model_id, source_tag = resolve_finetuned_model()
     st.markdown("**Runtime Status**")
@@ -1260,10 +1229,6 @@ def main():
         "The Vendor Risk Assessment is based on the CVE description and estimates MITRE ATT&CK techniques against external-facing services, including T1005, T1059, T1078, T1133, T1190 and T1499. "
         "Model confidence is not proof of accuracy or exploitability."
     )
-
-    for name, state_key in CFG_KEYS.items():
-        if state_key not in st.session_state:
-            st.session_state[state_key] = optional_secret(name) or ""
 
     render_sidebar()
     ctx = get_assessment_context()
